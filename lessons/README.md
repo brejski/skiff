@@ -11,8 +11,8 @@ Legend: ✅ done · 🚧 in progress · ⬜ not started
 
 | # | Lesson | Status |
 |---|---|---|
-| 0 | [Setup & skeleton](00-setup-and-skeleton.md) — KVM on WSL2, toolchain, repo, CI | 🚧 |
-| 1 | Hypervisor theory — KVM vs VMM responsibilities, Firecracker/Cloud Hypervisor architecture, Skiff design doc | ⬜ |
+| 0 | [Setup & skeleton](00-setup-and-skeleton.md) — KVM on WSL2, toolchain, repo, CI | ✅ |
+| 1 | [Hypervisor theory](01-hypervisor-theory.md) — KVM vs VMM responsibilities, Firecracker/Cloud Hypervisor architecture, Skiff design doc | ✅ |
 | 2 | Talking to KVM — hand-written ioctls, API version, capabilities, create a VM | ⬜ |
 | 3 | Guest memory & first vCPU — `mmap` guest RAM, run real-mode code that prints via port 0x3f8 | ⬜ |
 | 4 | The vCPU run loop & VM exits — PIO/MMIO/HLT/shutdown, device bus | ⬜ |

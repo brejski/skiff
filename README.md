@@ -12,7 +12,9 @@ ourselves — ioctl definitions, guest memory, the Linux boot protocol,
 virtqueues — because the point is understanding, not production readiness.
 A later part of the course swaps our code for rust-vmm and compares the two.
 
-**Status: Lesson 0.** The binary checks that KVM is usable. No VM runs yet.
+**Status: Lesson 1.** The binary checks that KVM is usable, and the crate is
+split into a library (all the logic) and a thin binary. No VM runs yet. The
+plan for where this is going lives in [`docs/design.md`](docs/design.md).
 
 ## Roadmap
 
