@@ -182,12 +182,13 @@ impl Kvm {
     pub fn create_vm(&self) -> Result<Vm, Error> {
         // SAFETY: KVM_CREATE_VM takes a machine-type integer in `arg`; 0 selects
         // the default type on x86_64. On success it returns a fresh VM fd.
-        let raw = unsafe { ioctl::ioctl(self.fd.as_raw_fd(), KVM_CREATE_VM, 0) }.map_err(
-            |source| Error::Ioctl {
-                name: "KVM_CREATE_VM",
-                source,
-            },
-        )?;
+        let raw =
+            unsafe { ioctl::ioctl(self.fd.as_raw_fd(), KVM_CREATE_VM, 0) }.map_err(|source| {
+                Error::Ioctl {
+                    name: "KVM_CREATE_VM",
+                    source,
+                }
+            })?;
         // SAFETY: on success the ioctl returned a brand-new, valid file
         // descriptor that nothing else owns, so taking ownership of it is sound.
         let fd = unsafe { OwnedFd::from_raw_fd(raw) };

@@ -10,7 +10,7 @@
 //! in `tests/`, so it can only use the library crate's public API — which is
 //! exactly the boundary Part VI will swap for rust-vmm.
 
-use skiff::kvm::{Kvm, KVM_API_VERSION, KVM_CAP_USER_MEMORY};
+use skiff::kvm::{KVM_API_VERSION, KVM_CAP_USER_MEMORY, Kvm};
 
 #[test]
 #[ignore = "requires /dev/kvm"]

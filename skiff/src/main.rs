@@ -7,7 +7,7 @@
 
 use std::process::ExitCode;
 
-use skiff::kvm::{Error, Kvm, KVM_CAP_NR_VCPUS, KVM_CAP_USER_MEMORY};
+use skiff::kvm::{Error, KVM_CAP_NR_VCPUS, KVM_CAP_USER_MEMORY, Kvm};
 
 fn main() -> ExitCode {
     match run() {
