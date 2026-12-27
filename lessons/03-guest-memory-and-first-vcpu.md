@@ -81,6 +81,43 @@ zero-filled region at a fixed address that lives until we `munmap` it. It is our
 next use of `unsafe` and of RAII: `GuestMemory` owns the mapping and calls
 `munmap` in `Drop`, so there is no leak and no manual cleanup to forget.
 
+#### Do we consume all the RAM up front? No — it is demand-paged
+
+Mapping, say, 1 MiB (or gigabytes) does **not** immediately take that much host
+physical memory. `mmap` only reserves a *range of virtual addresses*; the kernel
+backs each page with real physical memory lazily, on the **first access**, from
+a shared zero page (copy-on-write on the first write). So host RSS grows only as
+pages are actually touched — exactly the lazy behaviour the question asks for,
+and we get it for free from anonymous `mmap` (one more reason over a `Vec`,
+which some operations eagerly write through).
+
+This composes with KVM's second-level translation into true lazy guest RAM:
+when the guest first writes a GPA, the hardware faults because no host page
+backs that HVA yet; KVM resolves it by faulting the HVA in our mapping, which
+triggers the host's ordinary demand paging and allocates one physical page *then*.
+Guest memory commitment therefore tracks host allocation page by page — this is
+what makes memory **overcommit** possible (configure more guest RAM than you
+touch). `MAP_NORESERVE` controls whether swap is reserved up front; hugepages
+(Lesson 19) change the page size but not the principle.
+
+#### What if the guest frees memory? By default the host does not reclaim it
+
+A guest freeing memory only means the *guest's* allocator marks those pages
+reusable; nothing tells the host, so the physical page stays resident (still in
+our RSS) until the VM exits and `Drop` `munmap`s the whole region. Closing that
+gap needs explicit host↔guest cooperation, which is a later, optional feature:
+
+- **virtio-balloon** — a guest driver hands specific pages back, and the device
+  `madvise(MADV_DONTNEED)`s them so the host frees the physical pages (they
+  re-fault to zero if touched again). Its *free-page-reporting* variant lets the
+  guest volunteer pages it isn't using.
+- The host can `madvise(MADV_FREE/DONTNEED)` ranges itself, but without the
+  balloon it cannot know *which* guest pages are free.
+
+Skiff has none of this yet: this lesson allocates one region, demand-paged by
+the host, and frees it all at shutdown. A balloon device would be a virtio
+addition after Part III.
+
 ### 3. KVM memory slots: `KVM_SET_USER_MEMORY_REGION`
 
 A **memory slot** is one entry in a small table the VM keeps, mapping a
