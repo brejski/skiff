@@ -14,7 +14,7 @@ Legend: ✅ done · 🚧 in progress · ⬜ not started
 | 0 | [Setup & skeleton](00-setup-and-skeleton.md) — KVM on WSL2, toolchain, repo, CI | ✅ |
 | 1 | [Hypervisor theory](01-hypervisor-theory.md) — KVM vs VMM responsibilities, Firecracker/Cloud Hypervisor architecture, Skiff design doc | ✅ |
 | 2 | [Talking to KVM](02-talking-to-kvm.md) — hand-written ioctls, API version, capabilities, create a VM | 🚧 |
-| 3 | Guest memory & first vCPU — `mmap` guest RAM, run real-mode code that prints via port 0x3f8 | ⬜ |
+| 3 | [Guest memory & first vCPU](03-guest-memory-and-first-vcpu.md) — `mmap` guest RAM, run real-mode code that prints via port 0x3f8 | 🚧 |
 | 4 | The vCPU run loop & VM exits — PIO/MMIO/HLT/shutdown, device bus | ⬜ |
 | 5 | Long mode — page tables, GDT, control registers, 64-bit guest | ⬜ |
 
