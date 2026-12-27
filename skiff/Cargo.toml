@@ -6,8 +6,10 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
-# No dependencies yet, and none from rust-vmm until Part VI. See CLAUDE.md.
+# libc is explicitly allowed in Parts I–V (see CLAUDE.md); no rust-vmm crates
+# until Part VI. It gives us the real C signatures for `ioctl` and friends.
 [dependencies]
+libc = "0.2"
 
 [lints]
 workspace = true
