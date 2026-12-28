@@ -95,10 +95,118 @@ This composes with KVM's second-level translation into true lazy guest RAM:
 when the guest first writes a GPA, the hardware faults because no host page
 backs that HVA yet; KVM resolves it by faulting the HVA in our mapping, which
 triggers the host's ordinary demand paging and allocates one physical page *then*.
-Guest memory commitment therefore tracks host allocation page by page — this is
-what makes memory **overcommit** possible (configure more guest RAM than you
-touch). `MAP_NORESERVE` controls whether swap is reserved up front; hugepages
-(Lesson 19) change the page size but not the principle.
+Guest memory commitment therefore tracks host allocation page by page.
+
+#### Overcommit: promising more guest RAM than the host has
+
+Because a page costs the host nothing until it is touched, we can configure a VM
+with **more guest RAM than the host physically owns**, and run several such VMs
+at once whose configured totals far exceed host RAM. This is **memory
+overcommit**, and it is the same trick the Linux kernel already plays on ordinary
+processes: `malloc`/`mmap` hand out address space freely and only commit physical
+pages on first use, betting that not everything is touched at once. A VMM just
+inherits that behaviour for guest RAM.
+
+Why it matters: it is the economics of running many VMs. Guests are
+provisioned for their *peak* ("give me 2 GiB") but idle near their *trough*
+(a booted micro-VM touches maybe tens of MiB). Backing only what is touched lets
+a host pack far more VMs than `sum(configured RAM) ≤ host RAM` would allow —
+density is the whole point of micro-VMs, and overcommit is what makes the density
+pay off. Firecracker/Lambda-style fleets lean on exactly this.
+
+The bet can be lost. Overcommit is a gamble that the working sets won't *all*
+peak together. Walk the failure through:
+
+1. A guest writes a fresh GPA → EPT fault → KVM faults the HVA in our mapping →
+   the host needs a new physical page.
+2. If free RAM exists, it is handed over; RSS of our VMM process grows. Note
+   *whose* RSS: guest RAM is just anonymous memory in the **VMM process**, so a
+   busy guest shows up as one fat host process.
+3. If RAM is exhausted, the host first **reclaims** — evicts page cache, and
+   **swaps** anonymous pages (guest RAM included) out to disk. The guest keeps
+   running, but a GPA access that hits a swapped-out page now blocks on disk I/O:
+   throughput collapses into swap **thrashing**. The guest cannot tell; from
+   inside, its "RAM" is simply mysteriously slow.
+4. If there is no swap, or swap is also full, the kernel's **OOM killer** fires
+   and kills a process to free memory. The likely victim is the VMM process with
+   the huge anonymous RSS — i.e. **the whole VM dies**, abruptly, from the host
+   side, even though no process *inside* the guest did anything wrong. (Contrast
+   the in-guest case: if the guest fills *its own* RAM, the guest's own OOM killer
+   runs inside the guest and the host never notices.)
+
+So overcommit trades a real risk — host-side OOM, or thrashing — for density.
+Production VMMs manage that risk rather than avoid it:
+
+- **swap** on the host turns a hard OOM into graceful (slow) degradation.
+- **virtio-balloon** (see below) and **free-page reporting** claw unused pages
+  back from guests before pressure builds.
+- **KSM** (kernel same-page merging) dedups identical guest pages — many VMs
+  booting the same kernel share one physical copy.
+- **overcommit accounting** (`vm.overcommit_memory`, and the `MAP_NORESERVE`
+  flag) decides whether the kernel even *lets* a large mapping be created: by
+  default Linux reserves swap space to honour a private anonymous mapping, and a
+  mapping larger than RAM+swap can be refused up front. `MAP_NORESERVE` says
+  "don't reserve, I'm overcommitting on purpose" — pushing the reckoning from
+  `mmap` time to fault time (where it becomes the OOM path above). Hugepages
+  (Lesson 19) change the page *size* but not any of this principle.
+
+Skiff won't manage overcommit this lesson — we map one small region — but the
+ingredients (anonymous, demand-paged, VMM-process RSS) are already here, which is
+why the behaviour is worth understanding now.
+
+#### Why anonymous + private, and what the other `mmap` modes are for
+
+`mmap`'s behaviour is set by two independent choices, giving four combinations:
+
+|               | `MAP_PRIVATE` (copy-on-write)        | `MAP_SHARED` (writes are shared)      |
+|---------------|--------------------------------------|---------------------------------------|
+| `MAP_ANONYMOUS` (no file) | **what we use**: zero-filled scratch RAM | shared zero-filled RAM (via `fork`, or a `memfd`) |
+| file-backed   | file contents, writes kept private (COW) | writes go back to the file, visible to all mappers |
+
+We want **anonymous + private**, and each half of that is a deliberate choice:
+
+- **Anonymous** (`MAP_ANONYMOUS`) means "not backed by any file" — a pure block
+  of RAM, zero-filled on first touch. That is exactly what guest RAM *is*:
+  scratch memory with no on-disk identity. The alternative, **file-backed**,
+  ties the region to a file: pages are read from it on fault and (for
+  `MAP_SHARED`) written back. We have no such file and want none — a file would
+  add disk I/O and a size-of-RAM file to manage for zero benefit.
+- **Private** (`MAP_PRIVATE`) means writes stay in our process, copy-on-write.
+  For an *anonymous* private mapping there is nothing to copy *from* except the
+  shared zero page, so the net effect is simply private zero-filled RAM — again,
+  exactly guest RAM.
+
+**Why not file-backed *private*?** You *could* back guest RAM with a file
+mapped `MAP_PRIVATE`, but it buys nothing: writes are COW, so they never reach
+the file — the moment the guest writes a page, you hold a private anonymous copy
+anyway, identical to what we get directly, plus a pointless backing file and its
+read faults. File-backed private is for a different job: mapping a file you want
+to *read* cheaply (and page in on demand) while any local scribbles stay yours —
+e.g. how a program's executable text and initialized data are loaded. It is not
+a RAM model.
+
+**What would `MAP_SHARED` be good for, then?** Sharing the *same* physical guest
+pages with another process. Anonymous private RAM is visible only to the VMM; a
+shared mapping (file- or `memfd`-backed) lets a second process `mmap` the very
+same pages. That is precisely what several real VMM features need:
+
+- **Out-of-process device backends (vhost-user).** A separate process — a
+  virtio-net, virtio-blk or **virtio-fs** daemon, or a userspace network/storage
+  stack — must read and write the guest's buffers directly to do zero-copy I/O.
+  It can only do that if guest RAM is shared memory it can also map. This is the
+  usual reason production VMMs back guest RAM with a `memfd` instead of plain
+  anonymous memory.
+- **GPU / rendering** — relevant to this project's stretch goal. virtio-gpu with
+  a host renderer (virglrenderer/venus) wants the guest's buffers mappable by the
+  renderer process; shared guest memory is how.
+- **Live migration and snapshotting** — a helper can map guest RAM to copy or
+  dirty-track it.
+- **Cross-VM shared memory** (e.g. `ivshmem`) — two guests share one region.
+
+So the rule of thumb: **anonymous private** for self-contained guest RAM (where
+we start and stay through Part III), and **shared, `memfd`-backed** guest RAM
+when something outside the VMM process needs to see into the guest — a door we'll
+open only if/when vhost-user or virtio-gpu makes us.
 
 #### What if the guest frees memory? By default the host does not reclaim it
 
@@ -392,6 +500,10 @@ Integration test (needs `/dev/kvm`; `#[ignore]`, run with
 - [ ] Trace a guest load from GPA through the memory slot to a host byte, in
       your own words; say what happens when no slot covers the GPA.
 - [ ] Explain why guest RAM is `mmap`ed, not a `Vec`, and who calls `munmap`.
+- [ ] Say what memory overcommit is, why it is worth the risk, and what happens
+      on the host when overcommitted guests all peak at once.
+- [ ] Justify `MAP_ANONYMOUS | MAP_PRIVATE` for guest RAM, and name one case that
+      would instead want shared, `memfd`-backed guest memory.
 - [ ] Hand-derive `KVM_SET_USER_MEMORY_REGION`'s request number and confirm the
       `_IOW` direction/size bits.
 - [ ] Explain what the `kvm_run` page is, why its size is queried separately,
